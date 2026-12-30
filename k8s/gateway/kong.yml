@@ -1,0 +1,12 @@
+_format_version: "3.0"
+
+services:
+  - name: campaigns-api
+    url: http://campaigns-api
+    routes:
+      - name: campaigns-api
+        strip_path: false
+        paths:
+          - /api
+          - /swagger
+          - /health
