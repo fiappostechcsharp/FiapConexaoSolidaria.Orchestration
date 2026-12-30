@@ -1,0 +1,15 @@
+# Ambiente local: kubectl apply -k .
+# Os manifestos ficam em k8s/; aqui entram só os segredos, lidos do .env.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: conexao-solidaria
+
+resources:
+  - k8s
+
+secretGenerator:
+  - name: conexao-solidaria-secrets
+    envs:
+      - .env
+    options:
+      disableNameSuffixHash: true

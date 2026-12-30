@@ -1,0 +1,99 @@
+# docker compose up -d                          só a infraestrutura (API e Worker pela IDE)
+# docker compose --profile api up -d --build    infraestrutura + API
+# docker compose --profile worker up -d --build infraestrutura + Worker (depende da issue #3)
+name: conexao-solidaria
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: conexao
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?copie .env.example para .env}"
+      POSTGRES_DB: conexao-solidaria
+    ports:
+      # 5433 no host para não bater com um PostgreSQL já instalado.
+      - "5433:5432"
+    healthcheck:
+      # -h localhost: o servidor temporário da inicialização só atende pelo socket.
+      test: ["CMD-SHELL", "pg_isready -h localhost -U conexao -d conexao-solidaria"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  mongodb:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: conexao
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_PASSWORD:?copie .env.example para .env}"
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - mongodb-data:/data/db
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    # O RabbitMQ guarda os dados numa pasta com o nome do host; fixo, o volume é reaproveitado.
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: conexao
+      RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:?copie .env.example para .env}"
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+
+  campaigns-api:
+    profiles: ["api"]
+    build: ../FiapConexaoSolidaria.Campaigns
+    image: conexao-solidaria/campaigns-api:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      ConnectionStrings__Postgres: "Host=postgres;Database=conexao-solidaria;Username=conexao;Password=${POSTGRES_PASSWORD}"
+      Jwt__SecretKey: "${JWT_SECRET_KEY:?copie .env.example para .env}"
+      GestorInicial__Email: "${GESTOR_EMAIL}"
+      GestorInicial__Senha: "${GESTOR_SENHA}"
+      Mensageria__Transporte: RabbitMq
+      Mensageria__RabbitMq__Host: rabbitmq
+      Mensageria__RabbitMq__Usuario: conexao
+      Mensageria__RabbitMq__Senha: "${RABBITMQ_PASSWORD}"
+
+  # Nomes das variáveis a confirmar com o Worker da issue #3.
+  donations-worker:
+    profiles: ["worker"]
+    build: ../FiapConexaoSolidaria.Donations
+    image: conexao-solidaria/donations-worker:local
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Mongo: "mongodb://conexao:${MONGO_PASSWORD}@mongodb:27017"
+      Mensageria__Transporte: RabbitMq
+      Mensageria__RabbitMq__Host: rabbitmq
+      Mensageria__RabbitMq__Usuario: conexao
+      Mensageria__RabbitMq__Senha: "${RABBITMQ_PASSWORD}"
+
+volumes:
+  postgres-data:
+  mongodb-data:
+  rabbitmq-data:

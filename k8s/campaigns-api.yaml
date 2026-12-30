@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: campaigns-api-config
+data:
+  Jwt__ExpiracaoMinutos: "60"
+  Mensageria__Transporte: "RabbitMq"
+  Mensageria__RabbitMq__Host: "rabbitmq"
+  Mensageria__RabbitMq__Usuario: "conexao"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: campaigns-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: campaigns-api
+  template:
+    metadata:
+      labels:
+        app: campaigns-api
+    spec:
+      initContainers:
+        - name: espera-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z -w 2 postgres 5432; do echo aguardando postgres; sleep 2; done"]
+      containers:
+        - name: campaigns-api
+          image: conexao-solidaria/campaigns-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: campaigns-api-config
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: conexao-solidaria-secrets
+                  key: POSTGRES_PASSWORD
+            - name: ConnectionStrings__Postgres
+              value: "Host=postgres;Database=conexao-solidaria;Username=conexao;Password=$(POSTGRES_PASSWORD)"
+            - name: Mensageria__RabbitMq__Senha
+              valueFrom:
+                secretKeyRef:
+                  name: conexao-solidaria-secrets
+                  key: RABBITMQ_PASSWORD
+            - name: Jwt__SecretKey
+              valueFrom:
+                secretKeyRef:
+                  name: conexao-solidaria-secrets
+                  key: JWT_SECRET_KEY
+            - name: GestorInicial__Email
+              valueFrom:
+                secretKeyRef:
+                  name: conexao-solidaria-secrets
+                  key: GESTOR_EMAIL
+            - name: GestorInicial__Senha
+              valueFrom:
+                secretKeyRef:
+                  name: conexao-solidaria-secrets
+                  key: GESTOR_SENHA
+          # A API só abre a porta depois das migrations.
+          startupProbe:
+            httpGet:
+              path: /health/live
+              port: 8080
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8080
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: campaigns-api
+spec:
+  selector:
+    app: campaigns-api
+  ports:
+    - port: 80
+      targetPort: 8080
